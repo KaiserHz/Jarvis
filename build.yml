@@ -1,0 +1,1208 @@
+# Jarvis — kişisel sesli asistan (Android)
+# Bu dosya tüm uygulama kodunu içerir. GitHub'da .github/workflows/build.yml olarak durmalı.
+# Her kaydettiğinde GitHub APK'yı derler ve "Releases" bölümüne Jarvis.apk olarak koyar.
+
+name: Jarvis APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Gradle kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Proje dosyalarini olustur
+        run: |
+          set -e
+          mkdir -p jarvis && cd jarvis
+          mkdir -p app app/src/main app/src/main/java/com/jarvis/asistan app/src/main/res/drawable app/src/main/res/values app/src/main/res/xml
+
+          # ---------- settings.gradle
+          cat > settings.gradle <<'JARVIS_EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'Jarvis'
+          include ':app'
+          JARVIS_EOF
+
+          # ---------- build.gradle
+          cat > build.gradle <<'JARVIS_EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          JARVIS_EOF
+
+          # ---------- gradle.properties
+          cat > gradle.properties <<'JARVIS_EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.nonTransitiveRClass=true
+          JARVIS_EOF
+
+          # ---------- app/build.gradle
+          cat > app/build.gradle <<'JARVIS_EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.jarvis.asistan'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.jarvis.asistan'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              signingConfigs {
+                  sabit {
+                      storeFile file('jarvis.keystore')
+                      storePassword 'android'
+                      keyAlias 'jarvis'
+                      keyPassword 'android'
+                  }
+              }
+
+              buildTypes {
+                  debug {
+                      signingConfig signingConfigs.sabit
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.encoding = 'UTF-8'
+          }
+          JARVIS_EOF
+
+          # ---------- app/src/main/AndroidManifest.xml
+          cat > app/src/main/AndroidManifest.xml <<'JARVIS_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.TTS_SERVICE" />
+                  </intent>
+                  <package android:name="com.whatsapp" />
+                  <package android:name="com.whatsapp.w4b" />
+              </queries>
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@drawable/ic_jarvis"
+                  android:label="Jarvis"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.ASSIST" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".WaSendService"
+                      android:exported="false"
+                      android:label="Jarvis otomatik gönderme"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_config" />
+                  </service>
+              </application>
+          </manifest>
+          JARVIS_EOF
+
+          # ---------- app/src/main/res/values/strings.xml
+          cat > app/src/main/res/values/strings.xml <<'JARVIS_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="a11y_desc">Jarvis\'in, senin onayladığın WhatsApp mesajında Gönder tuşuna kendisi basmasını sağlar. Sadece WhatsApp içinde ve sadece bir mesajı onayladıktan sonraki birkaç saniye çalışır; yazı kutusundaki metin onayladığın mesajla aynı değilse hiçbir şeye basmaz.</string>
+          </resources>
+          JARVIS_EOF
+
+          # ---------- app/src/main/res/xml/accessibility_config.xml
+          cat > app/src/main/res/xml/accessibility_config.xml <<'JARVIS_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagReportViewIds"
+              android:canRetrieveWindowContent="true"
+              android:description="@string/a11y_desc"
+              android:notificationTimeout="150"
+              android:packageNames="com.whatsapp,com.whatsapp.w4b" />
+          JARVIS_EOF
+
+          # ---------- app/src/main/res/drawable/ic_jarvis.xml
+          cat > app/src/main/res/drawable/ic_jarvis.xml <<'JARVIS_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#0B1220"
+                  android:pathData="M4,54 a50,50 0 1,0 100,0 a50,50 0 1,0 -100,0 Z" />
+              <path
+                  android:strokeColor="#38BDF8"
+                  android:strokeWidth="4"
+                  android:pathData="M18,54 a36,36 0 1,0 72,0 a36,36 0 1,0 -72,0 Z" />
+              <path
+                  android:strokeColor="#7DD3FC"
+                  android:strokeWidth="3"
+                  android:pathData="M32,54 a22,22 0 1,0 44,0 a22,22 0 1,0 -44,0 Z" />
+              <path
+                  android:fillColor="#E0F2FE"
+                  android:pathData="M44,54 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0 Z" />
+          </vector>
+          JARVIS_EOF
+
+          # ---------- app/src/main/java/com/jarvis/asistan/MainActivity.java
+          cat > app/src/main/java/com/jarvis/asistan/MainActivity.java <<'JARVIS_EOF'
+          package com.jarvis.asistan;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.ActivityNotFoundException;
+          import android.content.ComponentName;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.database.Cursor;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.provider.ContactsContract;
+          import android.provider.Settings;
+          import android.speech.RecognizerIntent;
+          import android.speech.tts.TextToSpeech;
+          import android.text.InputType;
+          import android.text.SpannableStringBuilder;
+          import android.text.Spanned;
+          import android.text.style.ForegroundColorSpan;
+          import android.text.style.StyleSpan;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.view.inputmethod.EditorInfo;
+          import android.widget.Button;
+          import android.widget.CheckBox;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.BufferedReader;
+          import java.io.InputStream;
+          import java.io.InputStreamReader;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.SocketTimeoutException;
+          import java.net.URL;
+          import java.net.UnknownHostException;
+          import java.nio.charset.StandardCharsets;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Date;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          public class MainActivity extends Activity {
+
+              private static final String API = "https://generativelanguage.googleapis.com/v1beta/";
+              private static final int REQ_SPEECH = 10;
+              private static final int REQ_CONTACTS = 11;
+              private static final Locale TR = Locale.forLanguageTag("tr-TR");
+
+              private static final int BG = Color.parseColor("#0B1220");
+              private static final int CYAN = Color.parseColor("#38BDF8");
+              private static final int AMBER = Color.parseColor("#FBBF24");
+              private static final int GREY = Color.parseColor("#94A3B8");
+
+              private SharedPreferences prefs;
+              private TextView logView;
+              private TextView statusView;
+              private ScrollView scroll;
+              private EditText input;
+              private Button micBtn;
+
+              private TextToSpeech tts;
+              private boolean ttsReady = false;
+              private boolean busy = false;
+
+              private final Handler ui = new Handler(Looper.getMainLooper());
+              private final JSONArray history = new JSONArray();
+              private final List<String[]> apps = new ArrayList<>(); // {etiket, paket}
+
+              private String pendingContact = null;
+              private String pendingMessage = null;
+
+              // ------------------------------------------------------------------ yaşam döngüsü
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  prefs = getSharedPreferences("jarvis", MODE_PRIVATE);
+                  buildUi();
+
+                  tts = new TextToSpeech(this, status -> {
+                      if (status == TextToSpeech.SUCCESS) {
+                          tts.setLanguage(TR);
+                          ttsReady = true;
+                      }
+                  });
+
+                  loadApps();
+                  addLine("Jarvis", "Merhaba, ben Jarvis. Mikrofona dokun ve ne yapmamı istediğini söyle. "
+                          + "Örnek: \"Ahmet'e WhatsApp'tan geliyorum yaz\" ya da \"Instagram'ı aç\".");
+
+                  if (getKey().isEmpty()) {
+                      showSettings();
+                  } else if (savedInstanceState == null
+                          && (prefs.getBoolean("autoListen", true) || isAssist(getIntent()))) {
+                      ui.postDelayed(this::listen, 500);
+                  }
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  setIntent(intent);
+                  if (!getKey().isEmpty() && !busy && (prefs.getBoolean("autoListen", true) || isAssist(intent))) listen();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (tts != null) tts.shutdown();
+                  super.onDestroy();
+              }
+
+              private static boolean isAssist(Intent i) {
+                  return i != null && Intent.ACTION_ASSIST.equals(i.getAction());
+              }
+
+              // ------------------------------------------------------------------ arayüz
+
+              private int dp(int v) {
+                  return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+              }
+
+              private void buildUi() {
+                  getWindow().setStatusBarColor(BG);
+                  getWindow().setNavigationBarColor(BG);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(BG);
+                  root.setFitsSystemWindows(true);
+                  root.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+                  // üst çubuk
+                  LinearLayout top = new LinearLayout(this);
+                  top.setOrientation(LinearLayout.HORIZONTAL);
+                  top.setGravity(Gravity.CENTER_VERTICAL);
+
+                  TextView title = new TextView(this);
+                  title.setText("JARVIS");
+                  title.setTextColor(CYAN);
+                  title.setTextSize(26);
+                  title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                  title.setLetterSpacing(0.25f);
+                  top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                  Button settings = new Button(this);
+                  settings.setText("⚙");
+                  settings.setTextSize(22);
+                  settings.setTextColor(GREY);
+                  settings.setBackgroundColor(Color.TRANSPARENT);
+                  settings.setOnClickListener(v -> showSettings());
+                  top.addView(settings, new LinearLayout.LayoutParams(dp(56), dp(56)));
+                  root.addView(top);
+
+                  statusView = new TextView(this);
+                  statusView.setText("Hazır");
+                  statusView.setTextColor(GREY);
+                  statusView.setTextSize(13);
+                  root.addView(statusView);
+
+                  // sohbet
+                  scroll = new ScrollView(this);
+                  logView = new TextView(this);
+                  logView.setTextColor(Color.parseColor("#E2E8F0"));
+                  logView.setTextSize(16);
+                  logView.setLineSpacing(0, 1.15f);
+                  logView.setTextIsSelectable(true);
+                  logView.setPadding(0, dp(12), 0, dp(12));
+                  scroll.addView(logView);
+                  root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+                  // mikrofon
+                  micBtn = new Button(this);
+                  micBtn.setText("🎙");
+                  micBtn.setTextSize(34);
+                  GradientDrawable circle = new GradientDrawable();
+                  circle.setShape(GradientDrawable.OVAL);
+                  circle.setColor(Color.parseColor("#0EA5E9"));
+                  circle.setStroke(dp(4), Color.parseColor("#7DD3FC"));
+                  micBtn.setBackground(circle);
+                  micBtn.setOnClickListener(v -> listen());
+                  LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(96), dp(96));
+                  mp.gravity = Gravity.CENTER_HORIZONTAL;
+                  mp.topMargin = dp(8);
+                  mp.bottomMargin = dp(12);
+                  root.addView(micBtn, mp);
+
+                  // yazarak komut
+                  LinearLayout row = new LinearLayout(this);
+                  row.setOrientation(LinearLayout.HORIZONTAL);
+                  row.setGravity(Gravity.CENTER_VERTICAL);
+
+                  input = new EditText(this);
+                  input.setHint("Ya da buraya yaz…");
+                  input.setTextColor(Color.WHITE);
+                  input.setHintTextColor(Color.parseColor("#64748B"));
+                  input.setSingleLine(true);
+                  input.setImeOptions(EditorInfo.IME_ACTION_SEND);
+                  input.setOnEditorActionListener((v, actionId, ev) -> {
+                      if (actionId == EditorInfo.IME_ACTION_SEND) {
+                          sendTyped();
+                          return true;
+                      }
+                      return false;
+                  });
+                  row.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                  Button send = new Button(this);
+                  send.setText("Gönder");
+                  send.setAllCaps(false);
+                  send.setOnClickListener(v -> sendTyped());
+                  row.addView(send);
+                  root.addView(row);
+
+                  setContentView(root);
+              }
+
+              private void addLine(String who, String text) {
+                  SpannableStringBuilder sb = new SpannableStringBuilder();
+                  if (logView.length() > 0) sb.append("\n\n");
+                  int start = sb.length();
+                  sb.append(who).append(": ");
+                  sb.setSpan(new ForegroundColorSpan(who.equals("Sen") ? AMBER : CYAN), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                  sb.setSpan(new StyleSpan(Typeface.BOLD), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                  sb.append(text);
+                  logView.append(sb);
+                  scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+              }
+
+              private void say(String text) {
+                  addLine("Jarvis", text);
+                  if (ttsReady && prefs.getBoolean("voice", true)) {
+                      tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis");
+                  }
+              }
+
+              private void toast(String s) {
+                  Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+              }
+
+              private void setBusy(boolean b, String status) {
+                  busy = b;
+                  statusView.setText(status);
+                  micBtn.setAlpha(b ? 0.4f : 1f);
+              }
+
+              // ------------------------------------------------------------------ ayarlar
+
+              private String getKey() {
+                  return prefs.getString("key", "").trim();
+              }
+
+              private void showSettings() {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(dp(20), dp(8), dp(20), dp(8));
+
+                  TextView info = new TextView(this);
+                  info.setText("Gemini API anahtarını aistudio.google.com adresinden ücretsiz alabilirsin. Anahtar sadece bu telefonda saklanır.");
+                  box.addView(info);
+
+                  EditText keyIn = new EditText(this);
+                  keyIn.setHint("Gemini API anahtarı");
+                  keyIn.setSingleLine(true);
+                  keyIn.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  keyIn.setText(getKey());
+                  box.addView(keyIn);
+
+                  EditText modelIn = new EditText(this);
+                  modelIn.setHint("Model (boş bırak = otomatik seç)");
+                  modelIn.setSingleLine(true);
+                  modelIn.setText(prefs.getString("model", ""));
+                  box.addView(modelIn);
+
+                  CheckBox confirm = new CheckBox(this);
+                  confirm.setText("Mesaj göndermeden önce onay sor");
+                  confirm.setChecked(prefs.getBoolean("confirm", true));
+                  box.addView(confirm);
+
+                  CheckBox voice = new CheckBox(this);
+                  voice.setText("Cevapları sesli oku");
+                  voice.setChecked(prefs.getBoolean("voice", true));
+                  box.addView(voice);
+
+                  CheckBox auto = new CheckBox(this);
+                  auto.setText("Açılınca hemen dinlemeye başla");
+                  auto.setChecked(prefs.getBoolean("autoListen", true));
+                  box.addView(auto);
+
+                  TextView a11yState = new TextView(this);
+                  a11yState.setPadding(0, dp(12), 0, dp(4));
+                  a11yState.setText(isA11yOn()
+                          ? "Otomatik gönderme: AÇIK ✓"
+                          : "Otomatik gönderme: KAPALI. WhatsApp mesajı yazılı açılır, Gönder'e sen basarsın.");
+                  box.addView(a11yState);
+
+                  Button a11y = new Button(this);
+                  a11y.setText("Otomatik gönderme iznini aç");
+                  a11y.setAllCaps(false);
+                  a11y.setOnClickListener(v -> {
+                      toast("Listeden \"Jarvis otomatik gönderme\"yi bul ve aç. Gri ise: Uygulama bilgisi > ⋮ > Kısıtlı ayarlara izin ver.");
+                      try {
+                          startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                      } catch (ActivityNotFoundException e) {
+                          toast("Erişilebilirlik ayarları açılamadı.");
+                      }
+                  });
+                  box.addView(a11y);
+
+                  ScrollView wrap = new ScrollView(this);
+                  wrap.addView(box);
+
+                  new AlertDialog.Builder(this)
+                          .setTitle("Ayarlar")
+                          .setView(wrap)
+                          .setPositiveButton("Kaydet", (d, w) -> {
+                              String oldModel = prefs.getString("model", "");
+                              String newModel = modelIn.getText().toString().trim();
+                              SharedPreferences.Editor ed = prefs.edit()
+                                      .putString("key", keyIn.getText().toString().trim())
+                                      .putString("model", newModel)
+                                      .putBoolean("confirm", confirm.isChecked())
+                                      .putBoolean("voice", voice.isChecked())
+                                      .putBoolean("autoListen", auto.isChecked());
+                              if (!oldModel.equals(newModel)) ed.remove("autoModel");
+                              ed.apply();
+                              if (getKey().isEmpty()) {
+                                  toast("API anahtarı olmadan çalışamam.");
+                              } else {
+                                  say("Hazırım. Mikrofona dokun.");
+                              }
+                          })
+                          .setNegativeButton("Kapat", null)
+                          .show();
+              }
+
+              private boolean isA11yOn() {
+                  String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+                  if (enabled == null) return false;
+                  ComponentName me = new ComponentName(this, WaSendService.class);
+                  String full = me.flattenToString();
+                  String shrt = me.flattenToShortString();
+                  for (String s : enabled.split(":")) {
+                      if (s.equalsIgnoreCase(full) || s.equalsIgnoreCase(shrt)) return true;
+                  }
+                  return false;
+              }
+
+              // ------------------------------------------------------------------ komut alma
+
+              private void listen() {
+                  if (busy) return;
+                  if (getKey().isEmpty()) {
+                      showSettings();
+                      return;
+                  }
+                  if (tts != null) tts.stop();
+                  Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR");
+                  i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Dinliyorum…");
+                  try {
+                      startActivityForResult(i, REQ_SPEECH);
+                  } catch (ActivityNotFoundException e) {
+                      toast("Bu telefonda ses tanıma bulunamadı. Google uygulamasını yükle ya da yazarak komut ver.");
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (requestCode == REQ_SPEECH && resultCode == RESULT_OK && data != null) {
+                      ArrayList<String> res = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                      if (res != null && !res.isEmpty()) handleCommand(res.get(0));
+                  }
+              }
+
+              private void sendTyped() {
+                  String t = input.getText().toString();
+                  input.setText("");
+                  handleCommand(t);
+              }
+
+              private void handleCommand(String raw) {
+                  final String cmd = raw == null ? "" : raw.trim();
+                  if (cmd.isEmpty() || busy) return;
+                  addLine("Sen", cmd);
+                  setBusy(true, "Düşünüyorum…");
+                  new Thread(() -> {
+                      try {
+                          JSONObject r = askGemini(cmd);
+                          ui.post(() -> {
+                              setBusy(false, "Hazır");
+                              runAction(r);
+                          });
+                      } catch (Exception e) {
+                          String msg = friendlyError(e);
+                          ui.post(() -> {
+                              setBusy(false, "Hazır");
+                              say(msg);
+                          });
+                      }
+                  }).start();
+              }
+
+              // ------------------------------------------------------------------ yapay zeka
+
+              private String systemPrompt() {
+                  StringBuilder sb = new StringBuilder();
+                  sb.append("Sen Jarvis'sin: kullanıcının Android telefonunda çalışan, Türkçe konuşan, kısa, net ve biraz esprili bir kişisel asistansın.\n")
+                    .append("Şu an: ").append(new SimpleDateFormat("d MMMM yyyy EEEE, HH:mm", TR).format(new Date())).append("\n")
+                    .append("Her cevabını SADECE şu JSON biçiminde ver, başka hiçbir şey yazma:\n")
+                    .append("{\"action\": \"chat\" veya \"open_app\" veya \"whatsapp\", \"app\": \"\", \"contact\": \"\", \"message\": \"\", \"reply\": \"\"}\n")
+                    .append("Kurallar:\n")
+                    .append("- Uygulama açılması isteniyorsa action=open_app ve app=aşağıdaki listeden en uygun uygulamanın adı (listedeki yazımıyla aynen).\n")
+                    .append("- Birine WhatsApp mesajı gönderilmesi isteniyorsa action=whatsapp, contact=kişinin rehberdeki adı (Türkçe ekleri at: \"Ahmet'e\" -> \"Ahmet\", \"anneme\" -> \"Annem\"), message=gönderilecek metin.\n")
+                    .append("- message'ı kullanıcının ağzından yaz, kendinden bir şey ekleme, anlamını değiştirme. Sadece yazım ve noktalamayı düzelt.\n")
+                    .append("- Kişi ya da mesaj belli değilse action=chat yap ve reply ile sor. Asla uydurma.\n")
+                    .append("- Diğer her şeyde (soru, sohbet, hesap, bilgi) action=chat.\n")
+                    .append("- reply her zaman kullanıcıya söylenecek kısa Türkçe cevaptır (en fazla 2-3 cümle), çünkü sesli okunacak. Emoji kullanma.\n")
+                    .append("Telefondaki uygulamalar: ");
+                  for (int i = 0; i < apps.size(); i++) {
+                      if (i > 0) sb.append(", ");
+                      sb.append(apps.get(i)[0]);
+                  }
+                  return sb.toString();
+              }
+
+              private JSONObject askGemini(String userText) throws Exception {
+                  JSONObject userTurn = new JSONObject()
+                          .put("role", "user")
+                          .put("parts", new JSONArray().put(new JSONObject().put("text", userText)));
+
+                  JSONArray contents = new JSONArray();
+                  for (int i = 0; i < history.length(); i++) contents.put(history.get(i));
+                  contents.put(userTurn);
+
+                  JSONObject body = new JSONObject()
+                          .put("systemInstruction", new JSONObject()
+                                  .put("parts", new JSONArray().put(new JSONObject().put("text", systemPrompt()))))
+                          .put("contents", contents)
+                          .put("generationConfig", new JSONObject()
+                                  .put("responseMimeType", "application/json")
+                                  .put("temperature", 0.4));
+
+                  String manual = prefs.getString("model", "").replace("models/", "").trim();
+                  String model = manual.isEmpty() ? findModel() : manual;
+                  String raw;
+                  try {
+                      raw = http("POST", API + "models/" + model + ":generateContent", body.toString());
+                  } catch (HttpError e) {
+                      if (e.code == 404 && manual.isEmpty()) {
+                          prefs.edit().remove("autoModel").apply();
+                          model = findModel();
+                          raw = http("POST", API + "models/" + model + ":generateContent", body.toString());
+                      } else {
+                          throw e;
+                      }
+                  }
+
+                  JSONObject resp = new JSONObject(raw);
+                  JSONArray cands = resp.optJSONArray("candidates");
+                  if (cands == null || cands.length() == 0) throw new Exception("Gemini boş cevap verdi.");
+                  JSONObject content = cands.getJSONObject(0).optJSONObject("content");
+                  JSONArray parts = content == null ? null : content.optJSONArray("parts");
+                  StringBuilder t = new StringBuilder();
+                  if (parts != null) {
+                      for (int i = 0; i < parts.length(); i++) {
+                          JSONObject p = parts.getJSONObject(i);
+                          if (!p.optBoolean("thought", false)) t.append(p.optString("text", ""));
+                      }
+                  }
+                  String out = t.toString().trim();
+                  if (out.startsWith("```")) {
+                      out = out.replaceAll("^```[a-zA-Z]*", "").replaceAll("```$", "").trim();
+                  }
+
+                  JSONObject action;
+                  try {
+                      action = new JSONObject(out);
+                  } catch (Exception notJson) {
+                      action = new JSONObject().put("action", "chat").put("reply", out);
+                  }
+
+                  history.put(userTurn);
+                  history.put(new JSONObject()
+                          .put("role", "model")
+                          .put("parts", new JSONArray().put(new JSONObject().put("text", out))));
+                  while (history.length() > 16) history.remove(0);
+                  return action;
+              }
+
+              /** Model adı girilmediyse en yeni "gemini-X-flash" modelini bulur ve hatırlar. */
+              private String findModel() throws Exception {
+                  String cached = prefs.getString("autoModel", "");
+                  if (!cached.isEmpty()) return cached;
+
+                  String best = null;
+                  double bestScore = -1;
+                  try {
+                      JSONObject res = new JSONObject(http("GET", API + "models?pageSize=1000", null));
+                      JSONArray models = res.optJSONArray("models");
+                      Pattern pat = Pattern.compile("^gemini-(\\d+(?:\\.\\d+)?)-flash(-lite)?$");
+                      if (models != null) {
+                          for (int i = 0; i < models.length(); i++) {
+                              JSONObject m = models.getJSONObject(i);
+                              String id = m.optString("name", "").replace("models/", "");
+                              JSONArray methods = m.optJSONArray("supportedGenerationMethods");
+                              if (methods == null || !methods.toString().contains("\"generateContent\"")) continue;
+                              Matcher mt = pat.matcher(id);
+                              if (!mt.matches()) continue;
+                              double score = Double.parseDouble(mt.group(1)) * 100 + (mt.group(2) == null ? 1 : 0);
+                              if (score > bestScore) {
+                                  bestScore = score;
+                                  best = id;
+                              }
+                          }
+                      }
+                  } catch (HttpError e) {
+                      if (e.code == 400 || e.code == 401 || e.code == 403) throw e;
+                  }
+                  if (best == null) best = "gemini-flash-latest";
+                  prefs.edit().putString("autoModel", best).apply();
+                  return best;
+              }
+
+              private String http(String method, String url, String body) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                  try {
+                      c.setRequestMethod(method);
+                      c.setConnectTimeout(15000);
+                      c.setReadTimeout(60000);
+                      c.setRequestProperty("x-goog-api-key", getKey());
+                      if (body != null) {
+                          c.setDoOutput(true);
+                          c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                          try (OutputStream os = c.getOutputStream()) {
+                              os.write(body.getBytes(StandardCharsets.UTF_8));
+                          }
+                      }
+                      int code = c.getResponseCode();
+                      String text = readAll(code >= 400 ? c.getErrorStream() : c.getInputStream());
+                      if (code >= 400) throw new HttpError(code, text);
+                      return text;
+                  } finally {
+                      c.disconnect();
+                  }
+              }
+
+              private static String readAll(InputStream is) throws Exception {
+                  if (is == null) return "";
+                  StringBuilder sb = new StringBuilder();
+                  try (BufferedReader r = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                      String line;
+                      while ((line = r.readLine()) != null) sb.append(line).append('\n');
+                  }
+                  return sb.toString();
+              }
+
+              private static String apiMessage(String body) {
+                  try {
+                      JSONObject err = new JSONObject(body).optJSONObject("error");
+                      if (err != null && !err.optString("message", "").isEmpty()) return err.optString("message");
+                  } catch (Exception ignored) {
+                      // JSON değil
+                  }
+                  String b = body == null ? "" : body.trim();
+                  return b.length() > 200 ? b.substring(0, 200) + "…" : b;
+              }
+
+              static class HttpError extends Exception {
+                  final int code;
+                  final String body;
+
+                  HttpError(int code, String body) {
+                      super(apiMessage(body));
+                      this.code = code;
+                      this.body = body == null ? "" : body;
+                  }
+              }
+
+              private String friendlyError(Exception e) {
+                  if (e instanceof HttpError) {
+                      HttpError h = (HttpError) e;
+                      if (h.code == 429) return "Ücretsiz kullanım sınırına takıldık. Biraz bekleyip tekrar dene.";
+                      if ((h.code == 400 && h.body.contains("API_KEY")) || h.code == 401 || h.code == 403) {
+                          return "API anahtarı kabul edilmedi. Ayarlardan anahtarı kontrol et.";
+                      }
+                      return "Gemini hata verdi (" + h.code + "): " + h.getMessage();
+                  }
+                  if (e instanceof UnknownHostException) return "İnternet bağlantısı yok gibi görünüyor.";
+                  if (e instanceof SocketTimeoutException) return "Gemini zamanında cevap vermedi, tekrar dene.";
+                  return "Bir sorun oldu: " + e;
+              }
+
+              // ------------------------------------------------------------------ eylemler
+
+              private void runAction(JSONObject a) {
+                  String action = a.optString("action", "chat");
+                  String reply = a.optString("reply", "").trim();
+                  switch (action) {
+                      case "open_app":
+                          openApp(a.optString("app", ""), reply);
+                          break;
+                      case "whatsapp":
+                          prepareWhatsApp(a.optString("contact", ""), a.optString("message", ""), reply);
+                          break;
+                      default:
+                          say(reply.isEmpty() ? "Anlayamadım, tekrar söyler misin?" : reply);
+                  }
+              }
+
+              // --- uygulama açma
+
+              private void loadApps() {
+                  apps.clear();
+                  PackageManager pm = getPackageManager();
+                  Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  List<ResolveInfo> list = pm.queryIntentActivities(main, 0);
+                  for (ResolveInfo ri : list) {
+                      String pkg = ri.activityInfo.packageName;
+                      if (pkg.equals(getPackageName())) continue;
+                      boolean dup = false;
+                      for (String[] x : apps) {
+                          if (x[1].equals(pkg)) {
+                              dup = true;
+                              break;
+                          }
+                      }
+                      if (!dup) apps.add(new String[]{String.valueOf(ri.loadLabel(pm)), pkg});
+                  }
+              }
+
+              private String[] findApp(String name) {
+                  String q = norm(name).replace(" ", "");
+                  if (q.isEmpty()) return null;
+                  for (String[] a : apps) {
+                      if (norm(a[0]).replace(" ", "").equals(q)) return a;
+                  }
+                  if (q.length() >= 3) {
+                      for (String[] a : apps) {
+                          String l = norm(a[0]).replace(" ", "");
+                          if (l.length() >= 3 && (l.contains(q) || q.contains(l))) return a;
+                      }
+                  }
+                  return null;
+              }
+
+              private void openApp(String name, String reply) {
+                  String[] app = findApp(name);
+                  if (app == null) {
+                      loadApps(); // yeni yüklenmiş olabilir
+                      app = findApp(name);
+                  }
+                  if (app == null) {
+                      say("\"" + name + "\" adında bir uygulama bulamadım.");
+                      return;
+                  }
+                  Intent launch = getPackageManager().getLaunchIntentForPackage(app[1]);
+                  if (launch == null) {
+                      say(app[0] + " açılamıyor.");
+                      return;
+                  }
+                  say(reply.isEmpty() ? app[0] + " açılıyor." : reply);
+                  launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  startActivity(launch);
+              }
+
+              // --- WhatsApp
+
+              private void prepareWhatsApp(String contact, String message, String reply) {
+                  if (contact.trim().isEmpty() || message.trim().isEmpty()) {
+                      say(reply.isEmpty() ? "Kime ne yazayım?" : reply);
+                      return;
+                  }
+                  if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+                      pendingContact = contact;
+                      pendingMessage = message;
+                      say("Kişiyi bulabilmem için rehber iznine ihtiyacım var.");
+                      requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQ_CONTACTS);
+                      return;
+                  }
+                  List<String[]> found = findContacts(contact);
+                  if (found.isEmpty()) {
+                      say("Rehberde \"" + contact + "\" adında birini bulamadım.");
+                      return;
+                  }
+                  if (found.size() == 1) {
+                      confirmAndSend(found.get(0), message);
+                      return;
+                  }
+                  int n = Math.min(found.size(), 10);
+                  String[] labels = new String[n];
+                  for (int i = 0; i < n; i++) labels[i] = found.get(i)[0] + "   +" + found.get(i)[1];
+                  say(contact + " adında birden fazla kişi var. Hangisi?");
+                  new AlertDialog.Builder(this)
+                          .setTitle("Kime gönderilsin?")
+                          .setItems(labels, (d, which) -> confirmAndSend(found.get(which), message))
+                          .setNegativeButton("İptal", null)
+                          .show();
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  if (requestCode != REQ_CONTACTS || pendingContact == null) return;
+                  String c = pendingContact;
+                  String m = pendingMessage;
+                  pendingContact = null;
+                  pendingMessage = null;
+                  if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                      prepareWhatsApp(c, m, "");
+                  } else {
+                      say("Rehber izni olmadan kişiyi bulamam.");
+                  }
+              }
+
+              /** {ad, numara} listesi. Önce tam eşleşenler, yoksa kelime başı eşleşenler. */
+              private List<String[]> findContacts(String name) {
+                  List<String[]> exact = new ArrayList<>();
+                  List<String[]> partial = new ArrayList<>();
+                  String q = norm(name);
+                  if (q.isEmpty()) return partial;
+                  String[] qWords = q.split(" ");
+                  Cursor c = getContentResolver().query(
+                          ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                          new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                                  ContactsContract.CommonDataKinds.Phone.NUMBER},
+                          null, null, null);
+                  if (c == null) return partial;
+                  try {
+                      while (c.moveToNext()) {
+                          String display = c.getString(0);
+                          String number = c.getString(1);
+                          if (display == null || number == null) continue;
+                          String wa = waNumber(number);
+                          if (wa.length() < 8) continue;
+                          String nn = norm(display);
+                          if (nn.equals(q)) {
+                              addUnique(exact, display, wa);
+                          } else if (wordsMatch(qWords, nn.split(" "))) {
+                              addUnique(partial, display, wa);
+                          }
+                      }
+                  } finally {
+                      c.close();
+                  }
+                  return exact.isEmpty() ? partial : exact;
+              }
+
+              private static boolean wordsMatch(String[] qWords, String[] nameWords) {
+                  for (String qw : qWords) {
+                      if (qw.isEmpty()) continue;
+                      boolean ok = false;
+                      for (String w : nameWords) {
+                          if (w.startsWith(qw)) {
+                              ok = true;
+                              break;
+                          }
+                      }
+                      if (!ok) return false;
+                  }
+                  return true;
+              }
+
+              private static void addUnique(List<String[]> list, String name, String number) {
+                  for (String[] x : list) if (x[1].equals(number)) return;
+                  list.add(new String[]{name, number});
+              }
+
+              /** Rehberdeki numarayı WhatsApp biçimine çevirir: 0532... -> 90532... */
+              private static String waNumber(String raw) {
+                  String d = raw.replaceAll("[^0-9+]", "");
+                  if (d.startsWith("+")) d = d.substring(1);
+                  else if (d.startsWith("00")) d = d.substring(2);
+                  else if (d.startsWith("0") && d.length() == 11) d = "90" + d.substring(1);
+                  else if (d.startsWith("5") && d.length() == 10) d = "90" + d;
+                  return d.replace("+", "");
+              }
+
+              private void confirmAndSend(String[] person, String message) {
+                  if (!prefs.getBoolean("confirm", true)) {
+                      sendWhatsApp(person, message);
+                      return;
+                  }
+                  say(person[0] + " kişisine şunu gönderiyorum: " + message + ". Onaylıyor musun?");
+                  new AlertDialog.Builder(this)
+                          .setTitle("WhatsApp → " + person[0])
+                          .setMessage(message)
+                          .setPositiveButton("Gönder", (d, w) -> sendWhatsApp(person, message))
+                          .setNegativeButton("İptal", (d, w) -> say("Tamam, göndermedim."))
+                          .show();
+              }
+
+              private void sendWhatsApp(String[] person, String message) {
+                  if (tts != null) tts.stop();
+                  String q = "phone=" + person[1] + "&text=" + Uri.encode(message);
+                  boolean auto = isA11yOn();
+                  if (auto) WaSendService.arm(message, 15000);
+
+                  for (String pkg : new String[]{"com.whatsapp", "com.whatsapp.w4b"}) {
+                      try {
+                          Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("whatsapp://send?" + q));
+                          i.setPackage(pkg);
+                          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                          startActivity(i);
+                          afterOpen(person, auto);
+                          return;
+                      } catch (ActivityNotFoundException ignored) {
+                          // bu WhatsApp sürümü yüklü değil, sıradakini dene
+                      }
+                  }
+                  try {
+                      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?" + q))
+                              .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                      afterOpen(person, auto);
+                  } catch (ActivityNotFoundException e) {
+                      WaSendService.disarm();
+                      say("Telefonda WhatsApp bulamadım.");
+                  }
+              }
+
+              private void afterOpen(String[] person, boolean auto) {
+                  if (auto) {
+                      addLine("Jarvis", person[0] + " kişisine gönderiyorum.");
+                  } else {
+                      say("Mesajı yazdım, WhatsApp'ta Gönder'e basman yeterli. Otomatik göndermesini istersen ayarlardan izni aç.");
+                  }
+              }
+
+              // ------------------------------------------------------------------ yardımcılar
+
+              /** Türkçe harfleri sadeleştirir, küçük harfe çevirir: "Ahmet Yılmaz" -> "ahmet yilmaz" */
+              private static String norm(String s) {
+                  if (s == null) return "";
+                  String t = s.toLowerCase(TR)
+                          .replace('ı', 'i').replace('ş', 's').replace('ç', 'c')
+                          .replace('ğ', 'g').replace('ü', 'u').replace('ö', 'o')
+                          .replace("i̇", "i"); // İ'nin bazı telefonlardaki küçük hâli
+                  t = t.replaceAll("[^a-z0-9]+", " ").trim();
+                  return t;
+              }
+          }
+          JARVIS_EOF
+
+          # ---------- app/src/main/java/com/jarvis/asistan/WaSendService.java
+          cat > app/src/main/java/com/jarvis/asistan/WaSendService.java <<'JARVIS_EOF'
+          package com.jarvis.asistan;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.os.SystemClock;
+          import android.view.accessibility.AccessibilityEvent;
+          import android.view.accessibility.AccessibilityNodeInfo;
+
+          import java.util.List;
+
+          /**
+           * WhatsApp'ta "Gönder" tuşuna Jarvis'in kendisi basması için.
+           * Güvenlik: sadece WhatsApp'ı görür (accessibility_config.xml), sadece kullanıcı
+           * bir mesajı onayladıktan sonraki birkaç saniye çalışır ve yazı kutusundaki metin
+           * onaylanan mesajla birebir aynı değilse hiçbir şeye basmaz.
+           */
+          public class WaSendService extends AccessibilityService {
+
+              private static volatile long armedUntil = 0;
+              private static volatile long notBefore = 0;
+              private static volatile String expected = null;
+
+              static void arm(String message, long ms) {
+                  expected = message;
+                  notBefore = SystemClock.elapsedRealtime() + 600;
+                  armedUntil = SystemClock.elapsedRealtime() + ms;
+              }
+
+              static void disarm() {
+                  armedUntil = 0;
+                  expected = null;
+              }
+
+              @Override
+              public void onAccessibilityEvent(AccessibilityEvent event) {
+                  long now = SystemClock.elapsedRealtime();
+                  if (now > armedUntil || now < notBefore || expected == null || event == null) return;
+                  CharSequence pkgCs = event.getPackageName();
+                  if (pkgCs == null) return;
+                  String pkg = pkgCs.toString();
+                  if (!pkg.equals("com.whatsapp") && !pkg.equals("com.whatsapp.w4b")) return;
+
+                  AccessibilityNodeInfo root = getRootInActiveWindow();
+                  if (root == null) return;
+
+                  // 1) Yazı kutusunda bizim mesajımız var mı?
+                  if (!entryMatches(root, pkg)) return;
+
+                  // 2) Gönder tuşunu bul ve bas
+                  AccessibilityNodeInfo send = findSend(root, pkg);
+                  if (send != null && send.isEnabled() && send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                      disarm();
+                  }
+              }
+
+              private boolean entryMatches(AccessibilityNodeInfo root, String pkg) {
+                  List<AccessibilityNodeInfo> entries = root.findAccessibilityNodeInfosByViewId(pkg + ":id/entry");
+                  if (entries == null || entries.isEmpty()) return false;
+                  String want = clean(expected);
+                  for (AccessibilityNodeInfo n : entries) {
+                      if (n == null) continue;
+                      CharSequence t = n.getText();
+                      if (t != null && clean(t.toString()).equals(want)) return true;
+                  }
+                  return false;
+              }
+
+              private AccessibilityNodeInfo findSend(AccessibilityNodeInfo root, String pkg) {
+                  List<AccessibilityNodeInfo> list = root.findAccessibilityNodeInfosByViewId(pkg + ":id/send");
+                  if (list != null) {
+                      for (AccessibilityNodeInfo n : list) {
+                          if (n != null && n.isVisibleToUser()) return clickableParent(n);
+                      }
+                  }
+                  for (String label : new String[]{"Gönder", "Send"}) {
+                      List<AccessibilityNodeInfo> l2 = root.findAccessibilityNodeInfosByText(label);
+                      if (l2 == null) continue;
+                      for (AccessibilityNodeInfo n : l2) {
+                          if (n == null || !n.isVisibleToUser()) continue;
+                          CharSequence d = n.getContentDescription();
+                          if (d != null && d.toString().trim().equalsIgnoreCase(label)) return clickableParent(n);
+                      }
+                  }
+                  return null;
+              }
+
+              private static AccessibilityNodeInfo clickableParent(AccessibilityNodeInfo n) {
+                  AccessibilityNodeInfo cur = n;
+                  for (int i = 0; i < 4 && cur != null; i++) {
+                      if (cur.isClickable()) return cur;
+                      cur = cur.getParent();
+                  }
+                  return n;
+              }
+
+              private static String clean(String s) {
+                  return s == null ? "" : s.replaceAll("\\s+", " ").trim();
+              }
+
+              @Override
+              public void onInterrupt() {
+                  // gerek yok
+              }
+          }
+          JARVIS_EOF
+
+          # ---------- imza anahtarı (güncellemeler eskisinin üstüne kurulsun diye sabit)
+          echo "MIIKNAIBAzCCCd4GCSqGSIb3DQEHAaCCCc8EggnLMIIJxzCCBa4GCSqGSIb3DQEHAaCCBZ8EggWbMIIFlzCCBZMGCyqGSIb3DQEMCgECoIIFQDCCBTwwZgYJKoZIhvcNAQUNMFkwOAYJKoZIhvcNAQUMMCsEFJY0OPcc45b9gLGeEObNp3SwTWwDAgInEAIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQ7rnhpAzcB5vnlS0BHSXCeASCBNAFdwtD6c+0cY/dA1XIJAzewIA8xwTP3/wzhFOPKhgefioTOBK4rhUEX+KSKdRtVzOd1iYnxCUtx+lBhk6rf5pycepuVQAcuE5MH1RLC7RxAQXVxeHcvqmKBa4n7vNEy8CM7HMbYxkYAs2eAzV6Oct2zze4rUm6QgmtU89vim3v4KV6H3uOxBJBbTkDlnUi/ONfy01vCJaVZmschjETMR/l68pONrIvNbYJsSCFFs1D6j3CxuSUFDN7YxfTltAfc7HVSOpwv8n8bQwqZfRADyNFiF8KOxVr9udBSrPdBVgQ3NQlTfCPfKuRvmKPd9fgeMz9gJUP07sj6sPU8WuuQYCxT+FV3/C5IxCEQb4cTVhMvgGIEt67nyaM2vmsrswPgKfh+1HM0BD9TKpO1UEjByU458S42ZjoAtXEtQX4XXd16XlLLFUpLlTEqEAK1JjDgMCjKA3aB8iQUaY2286FEo6tXD13AT50utsH2gUDNH0qRY7/eSvzE6s5l9ey3S/RXWCnBhD5r/dYEAK29//T7fpQ3OOGqHXSBzOf0RYTTg67BeseAX9sqAdcRa3uXan2G5eSLYN40Vv72EHwEQc4stLdHj2pZD5Trvtqj8N8Bug+RUCMyX/68LgW3BKGO8YHczFH6YpuH1Atx7AJTcX+VVP/aBHMuqKMI/WGkRWtMwbefZLEO6OH/hQ5DsEzRnQgwI61CJMleXCMUaln+Jre3oEKRIpQUkNCfHWx0wZhEs6hFw/q4kOS5w7KTH1xMYP8uoXkk3MWxS+iA5gbGbjzESZ2Yll99Fi3nkuFFRSo5Rex6MdP0vJ95/6k06LaGvenUg1eg2+3P1jLoXZMJY+fPAPg1p48mIzBWzqyN3XRfi42xCAzSvTVgrSoDTQ0tVe5xLg44TSwEpqCOaUisOPRo2X2JJ5xyjshLcGZuMhYojw/F0I/9IFaBLnFGPzAw97Q9SzMAX60e55j5rvU086+/qgMASiik2F/FgpsEDbVvK3I4VcTSuzYCQzHEpvA7ogzV6QPS6DQ927qwW/1IViMeB46gBSKDTXUX5ioryv8alAuUFInKwLKNXIYUnJDL57+L6Fi/WCr7mnFazaDtsDf0BmpJ5+Qc1oXUGrpLzpZDO8n8ea72HlFCljmS2Aq/1T1GwZEr+k1iRkBYCHRiyExdm88rImOTMhjSNSHWFZdwI/X0ZN09iDtNfB6VnM6mvRw7pCpK5GgOh3UrUswOqZOk8A/uioQGddTJgiwgjzDkzxOprSTnwyarYIIqd3bSKyJD1haAveI/vRWjSjExGHnsmqKO33/xpi/gQr3TVkky1BIxp2S8IQC7XH5joKK8Z8JfzdYQ2CB1cx9T4C5zlOW11pP40XfWkZTrE9UDjnUqZTTaqWmLCjacPvNH64f1CSlNzgLN++QSsTfwr+8K2Q+d1dMvgigRmqypQvPIY8sJD4TldyoKgKKb3g7Mm0eorHovogYawzh0t1jzrx/CbGQSVpki5OOsBSwY4KkGCqLCX6LRNyE7GSC8i8yQ5qq3js3ySZFVDYHh7E2x23cRoOCf1KgxIdZS8WdLzhgg/t1n77qkaHmI+KzyKXM6hhPo/HMUwL0EADq5AzqIlHuZYv31FUaaGvrO1iJyr9sJsWyXGIArjFAMBsGCSqGSIb3DQEJFDEOHgwAagBhAHIAdgBpAHMwIQYJKoZIhvcNAQkVMRQEElRpbWUgMTc5NzE4NDI3OTYyOTCCBBEGCSqGSIb3DQEHBqCCBAIwggP+AgEAMIID9wYJKoZIhvcNAQcBMGYGCSqGSIb3DQEFDTBZMDgGCSqGSIb3DQEFDDArBBSBN8kpr4tGEhfoLfvAZv2SMBwuIAICJxACASAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEL16IRqH91ruANXnBI0f6ouAggOAS4aAE6iPnEKSfhYgUEZ8VWXzZZ8XV++8OKyJmbgc/Gh3PiOMWMgP5rDZ5CpP41AtIHKq0s/EKcmMpEPdv+IgA4GdB2oBoZjrF2P8utMxVSmRey2+/kwwQxBGcqKWpTLXdT74uyesW6f+chU7qC7bL2eoeTYtEVpt6aSuM7HnxHy4VSOvWGnW09bfZmtLDfNYxYKN+Ut1YEFa1bLVxmAdECcfC/oanY9N3zCWh76NtRBKqwtopSLqiIN9m1cMKcthn7uGa8WgENVUgaA7CxDA6HjuYxkslyBZ9HzyX9IWXm4FmtKAH1GsmFH7G4IOiifYPAIaQHMclRtEb1lICPS/T17VDS3SOAlLTtMm7DNexeGmD07LewXao35YpXQ4AmxfEk4DpY6Aoo/xrcLMUm/9I6AVVSGd+1mf7vAp3ouaUHIUxevK/LKONqhtp6q2M1mmYT24ivL3a21XuU8kLEWUkvDxb6J8jSqxy7hXAE/ybxlI3iNgj3ypQhVOzaOcE1mL4kIUv3RVRmwtiuFM+3DZ+pC61E61dQ353b6CH/833S5JXhjUbnz4h/uYRoRaYorkDJOUYRArldNYqGCVWyo4D2dMoJXPIFrBprgUhSctM1cycTLoj+VBq+lYAsVhM/ci0fC2ME4feXO4K/zkBH+VxZ77ghYJKKF314qLKUb9Po1kY0jk5S+BmuqbeVFhw91BkjxKUxQEhz8oTL7ih45ndlKdlKIuoMPSjyHwLNcoFlvl0W2u3BMoOXYtthucfJxI8UdxuBfD1dmeI6yh05/w/1SLYSHTEaxKhRr9wxNylBy2CzbaOjdIxNJjnOTyQTjNSal6lAQUSGVhxgQqqOUHbtvZrEWx6QSYvy1Q7735WOrFFYBUHzoet7lSt/oZ4pu4aFzaoc3wftlE7QwlkCu4qdRQIRtLEtll6Ndjm44NNg4zcC/VygY5Ole7q7Q+nsd52FVcL8cndE5g5qAEQfdpIpo585czk01piyEUHHiM2ckRXJQ/kWtVIBd4KCUGvSJH0exhU2XsPIYX2lpbt5VvAaTy2yi3/710miqNgV02g7mEBV7bcn4WV15Ecuh2LMP9aTxb2xQoU9eixUscb0kR9pCe+vI7eUXQ6Ipb9FHoFBXH3Uin5B3oUlQvgWQ0BkoV6OZ7q9L1JZBHBIdb2hj74fFtOc03Rxu6EE83HqABbiowTTAxMA0GCWCGSAFlAwQCAQUABCB4Y0ZaPNgig5VSwlZapqec5uL7/HZ78SkJAL6tYSLF3AQU5MgOo4vsvwjVvzZjNF9oTkf4QpcCAicQ" | base64 -d > app/jarvis.keystore
+
+      - name: APK derle
+        working-directory: jarvis
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: APK yayinla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp jarvis/app/build/outputs/apk/debug/app-debug.apk Jarvis.apk
+          gh release create "v$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" Jarvis.apk --repo "$GITHUB_REPOSITORY" --title "Jarvis $GITHUB_RUN_NUMBER" --notes "Jarvis.apk dosyasini telefonuna indirip kur."
+
+      - name: Yedek olarak sakla
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-apk
+          path: Jarvis.apk
